@@ -190,6 +190,7 @@
     "ModifierBase",
     "BaseModifier",
     "ModifierCSRPagerResponse",
+    "ModifierCSRBlastPlating",
     "ModifierNoHurtAnims",
     "ModifierShockingSurprise",
 

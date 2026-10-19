@@ -26,6 +26,7 @@ CSR_MP.MSG = {
 	REQUEST_PROPS = "CSR_RequestProps", -- client -> host: replay every prop (late-join)
 	LOBBY_PING = "CSR_LobbyPing", -- client -> host: is this a CSR lobby?
 	LOBBY_CSR = "CSR_LobbyIsCSR", -- host -> client: yes; reroute
+	LOBBY_ACK = "CSR_LobbyAck", -- client -> host: got LOBBY_CSR (router marks the peer verified)
 	MISSION_SET = "CSR_MissionSet", -- host -> all: lobby mission card ids (comma-joined)
 }
 
@@ -184,6 +185,10 @@ Hooks:Add("NetworkReceivedData", "CSR_MP_Router", function(sender, id, data)
 	local sender_num = tonumber(sender)
 	local is_from_host = (sender_num == 1)
 	mp_log("recv sender=" .. tostring(sender) .. " id=" .. id .. " len=" .. tostring(data and #data or 0))
+	-- Any CSR_ message proves the sender runs CSR (isolation): don't rely on one specific ping arriving.
+	if sender_num and sender_num ~= 1 and CSR_MP.mark_peer_verified and Network and Network:is_server() then
+		CSR_MP.mark_peer_verified(sender_num)
+	end
 	local handler = CSR_MP._handlers[id]
 	if handler then
 		local ok, err = pcall(handler, sender, data, sender_num, is_from_host)
@@ -564,12 +569,28 @@ end)
 -- Lobby-join routing + host-state pull + mission-set sync
 -- =====================================================
 -- CSR runs STANDARD gamemode, so clients land in the empty lobby node; ping re-routes them.
-function CSR_MP.lobby_ping_host()
+-- Retried until LOBBY_CSR arrives: a single ping can be lost (suspected on Epic -> Steam host joins),
+-- and the host's isolation kicks any peer it never hears from.
+CSR_MP.LOBBY_PING_RETRY_DELAY = 1.5
+CSR_MP.LOBBY_PING_MAX_TRIES = 8
+
+function CSR_MP.lobby_ping_host(tries)
 	if not CSR_MP.is_client() then
 		return
 	end
+	tries = (tonumber(tries) or 0) + 1
+	if tries == 1 then
+		CSR_MP._lobby_csr_received = nil
+	elseif CSR_MP._lobby_csr_received then
+		return
+	end
 	LuaNetworking:SendToPeer(1, CSR_MP.MSG.LOBBY_PING, "")
-	mp_log("lobby_ping_host")
+	mp_log("lobby_ping_host try=" .. tostring(tries))
+	if tries < CSR_MP.LOBBY_PING_MAX_TRIES and DelayedCalls then
+		DelayedCalls:Add("CSR_MP_LobbyPingRetry", CSR_MP.LOBBY_PING_RETRY_DELAY, function()
+			CSR_MP.lobby_ping_host(tries)
+		end)
+	end
 end
 
 -- Pull is more reliable than waiting for the host's timed push during load.
@@ -675,6 +696,9 @@ CSR_MP.register_handler(CSR_MP.MSG.LOBBY_CSR, function(sender, data, sender_num,
 	if not (CSR_MP.is_client() and is_from_host) then
 		return
 	end
+	CSR_MP._lobby_csr_received = true
+	-- Ack so the host verifies us even if our own LOBBY_PING never got through.
+	LuaNetworking:SendToPeer(1, CSR_MP.MSG.LOBBY_ACK, "")
 	if _G.CSR_reroute_client_to_csr_lobby then
 		_G.CSR_reroute_client_to_csr_lobby()
 	end

@@ -79,7 +79,7 @@ globals = {
     -- PD2 crime spree modifier classes CSR mutates by name
     "ModifierAssaultExtender", "ModifierHeavySniper",
     -- PD2 base modifier class + CSR's own custom modifier classes
-    "BaseModifier", "ModifierCSRPagerResponse",
+    "BaseModifier", "ModifierCSRPagerResponse", "ModifierCSRBlastPlating",
     -- CSR core manager
     "CSRGameManager",
     -- CSR UI components

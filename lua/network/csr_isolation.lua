@@ -17,7 +17,8 @@ _G._CSR_ISOLATION_HOOKED = true
 CSR_MP = CSR_MP or {}
 CSR_MP._verified_peers = CSR_MP._verified_peers or {}
 
-local VERIFY_TIMEOUT = 8 -- seconds a peer has to announce itself before the warning
+local VERIFY_TIMEOUT = 8 -- seconds a peer has to announce itself before the host re-probes it
+local VERIFY_RETRY_TIMEOUT = 8 -- seconds after the re-probe before the warning
 local KICK_DELAY = 5 -- seconds between the chat warning and the kick (warning must be visible)
 
 function CSR_MP.mark_peer_verified(pid)
@@ -82,9 +83,20 @@ Hooks:PostHook(BaseNetworkSession, "on_peer_entered_lobby", "CSR_IsolationVerify
 		return -- never the host itself.
 	end
 	DelayedCalls:Add("CSR_VerifyPeer_" .. tostring(pid), VERIFY_TIMEOUT, function()
-		if csr_lobby_host() then
-			kick_unverified(pid)
+		if not csr_lobby_host() or CSR_MP.is_peer_verified(pid) then
+			return
 		end
+		-- Silent so far: re-probe once (a CSR client acks LOBBY_CSR) before giving up. Slow
+		-- cross-platform links (Epic client -> Steam host) can drop or delay the first messages.
+		local s = managers.network and managers.network:session()
+		if s and s:peer(pid) and CSR_MP.MSG and CSR_MP.MSG.LOBBY_CSR then
+			LuaNetworking:SendToPeer(pid, CSR_MP.MSG.LOBBY_CSR, "")
+		end
+		DelayedCalls:Add("CSR_VerifyPeer_" .. tostring(pid), VERIFY_RETRY_TIMEOUT, function()
+			if csr_lobby_host() then
+				kick_unverified(pid)
+			end
+		end)
 	end)
 end)
 
